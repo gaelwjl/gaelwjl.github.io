@@ -1,0 +1,76 @@
+---
+layout: post
+title:  "Fast Greeks by Auto differentiation"
+date:   2021-02-22 19:14:10 +0100
+categories: [math, quantitative finance]
+tags: [math, quantitative finance, Greeks]
+comments: true
+published: false
+---
+
+The objective of this project is to use algorithmic differentiation to compute
+derivatives efficiently in a Monte-Carlo simulation. We shall see that this method improves the simulation speed significantly compared with the finite-difference method.
+
+## Introduction
+
+To price and hedge complex financial derivative securities, the Monte-Carlo method is usually employed. The problem
+arises when Monte-Carlo is used for the computation of Greeks (price sensitivities). The traditional method
+is the finite-difference approximation, which is very time-consuming.
+
+Alternatives such as the pathwise derivative method require computing the derivative of the payoff. The main
+problem is that it involves the computation of the payoff function, which is hard to compute analytically.
+
+The AD (algorithmic differentiation) makes possible the automatic generation of efficient coding 
+implementing the derivatives of the payoff function. Two modes (tangent and adjoint) 
+are both useful depending on the cases that we are interested in. 
+
+## The pathwise derivative method
+The option pricing problem can be formulated as follows:
+
+$$
+V=\mathbb{E}_{\mathbb{Q}}\left[P_{\theta}\left(X\left(T_{1}\right), \ldots, X\left(T_{M}\right)\right)\right]
+$$
+
+where $$X$$ is a vector of dimension $$N$$ representing a set of underlying market factors. $$\theta$$ is a set of factors of which we want to compute sensitivity. By a central limit theorem, we can estimate $$V$$ by
+
+$$
+V \simeq \frac{1}{N_{\mathrm{MC}}} \sum_{i_{\mathrm{MC}}=1}^{N_{\mathrm{MC}}} P_{\theta}\left(X\left[i_{\mathrm{MC}}\right]\right)
+$$
+
+Defining $$\bar{\theta}_k := D V / D {\theta}_k$$, we have 
+
+$$
+\begin{aligned}
+\bar{\theta}_{k} &=\mathbb{E}_{\mathbb{Q}}\left[\frac{D P_{\theta}(X)}{D \theta_{k}}\right] \\
+&= \mathbb{E}_{\mathbb{Q}}\left[\sum_{j=1}^{d} \frac{\partial P_{\theta}(X)}{\partial X_{j}} \frac{\partial X_{j}}{\partial \theta_{k}}+\frac{\partial P_{\theta}(X)}{\partial \theta_{k}} \right]
+\end{aligned}
+$$
+
+In particular, if $$X = (X(T_1), \ldots, X(T_M))$$, we have 
+
+$$
+\bar{\theta}_{k} = \mathbb{E}_{\mathbb{Q}}\left[ \sum_{l=1}^{M} \sum_{j=1}^{N} \frac{\partial P\left(X\left(T_{1}\right), \ldots, X\left(T_{M}\right)\right)}{\partial X_{j}\left(T_{l}\right)} \frac{\partial X_{j}\left(T_{l}\right)}{\partial \theta_{k}}+\frac{\partial P_{\theta}(X)}{\partial \theta_{k}} \right]
+$$
+
+We call the tangent vector for the kth sensitivity corresponding to the observation $$X_j(T_1), \ldots, X_j(T_M)$$ (j-th composant of the vector $$X$$): 
+
+$$
+\Delta_{j k}\left(T_{l}\right)=\frac{\partial X_{j}\left(T_{l}\right)}{\partial \theta_{k}}
+$$
+
+The difficult part is to compute the gradient of the payoff $$\partial P / \partial X_j$$ since a payoff of a structured product could depend on hundreds of observation of underlying assets ($$N >= 100$$), their computation is usually time-consuming and their analytic computation is too cumbersome. In the next part, we will introduce the Algorithmic Differentiation for an efficient computation of the gradient of the payoff. 
+
+## Algorithmic Differentiation
+
+Consider a function: 
+
+$$
+F(x_1, \ldots, x_n) = (y_1, \ldots, y_m)^T 
+$$
+
+
+
+
+
+
+

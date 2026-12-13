@@ -1,0 +1,269 @@
+---
+layout: post
+title:  "XV6 system calls and utilities"
+date:   2021-01-10 19:14:10 +0100
+categories: [cs]
+tags: [cs, operating system, xv6]
+comments: true
+---
+
+Notes from working through the xv6 labs: the system call interface, and the
+shell utilities (`sleep`, `pingpong`, `primes`, `find`, `xargs`) built on top of it.
+
+## Table of Contents
+
+1. [xv6 System Call](#xv6-system-call)
+2. [sleep](#sleep)
+3. [pingpong](#pingpong)
+4. [primes](#primes)
+5. [find](#find)
+6. [xargs](#xargs)
+
+## xv6 System Call
+
+|System call|  Description|    
+|------------| ------------|   
+|int fork()|Create a process, return child’s PID to the parent process, zero to the newly created child process|   
+|int exit(int status)|Terminate the current process; status reported to wait(). No return.|    
+|int wait(int *status)|Wait for a child to exit; exit status in *status;return child PID|    
+|int kill(int pid)|Terminate process PID. Returns 0, or -1 for error.|   
+|int getpid()|Return the current process’s PID.|   
+|int sleep(int n)|Pause for n clock ticks.|
+|int exec(char *file, char *argv[])|Load a file and execute it with arguments; only returns if error.|
+|char *sbrk(int n)| Grow process’s memory by n bytes. Returns start of new memory.|
+|int open(char *file, int flags) | Open a file; flags indicate read/write; returns an fd (file descriptor).|
+|int write(int fd, char *buf, int n) |  Write n bytes from buf to file descriptor fd; returns n. |
+|int read(int fd, char *buf, int n)| Read n bytes into buf; returns number read; or 0 if end of file.| 
+|int close(int fd)| Release open file fd.|
+|int dup(int fd)|Return a new file descriptor referring to the same file as fd.|
+|int pipe(int p[]) | Create a pipe, put read/write file descriptors in p[0] and p[1]. |
+|int chdir(char *dir) | Change the current directory. | 
+|int mkdir(char *dir) | Create a new directory. |
+|int mknod(char *file, int, int)  | Create a device file. |
+|int fstat(int fd, struct stat *st) | Place info about an open file into *st.|
+|int stat(char *file, struct stat *st) | Place info about a named file into *st.|
+|int link(char *file1, char *file2) | Create another name (file2) for the file file1. |
+|int unlink(char *file)|Remove a file.|
+
+
+
+## sleep 
+
+Implement the UNIX program sleep for xv6; your sleep should pause for a user-specified number of ticks. A tick is a notion of time defined by the xv6 kernel, namely the time between two interrupts from the timer chip. Your solution should be in the file `user/sleep.c.`
+
+* Look at some of the other programs in user/ (e.g., `user/echo.c`, `user/grep.c`, and `user/rm.c`) to see how you can obtain the command-line arguments passed to a program.
+* If the user forgets to pass an argument, sleep should print an error message.
+* The command-line argument is passed as a string; you can convert it to an integer using atoi (see `user/ulib.c`).
+* Use the system call sleep.
+* See `kernel/sysproc.c` for the xv6 kernel code that implements the sleep system call (look for sys_sleep), user/user.h for the C definition of sleep callable from a user program, and user/usys.S for the assembler code that jumps from user code into the kernel for sleep.
+* Make sure main calls `exit()` in order to exit your program.
+* Add your sleep program to UPROGS in Makefile; once you've done that, `make qemu` will compile your program and you'll be able to run it from the xv6 shell.
+* Look at Kernighan and Ritchie's book The C programming language (second edition) (K&R) to learn about C.
+
+```c
+int main(int argc, char* argv[]){
+    if (argc != 2) { // wrong arguments
+        fprintf(2, "Erro Message\n");
+    }
+    int ticks = atoi(argv[1]);
+    sleep(ticks);
+    exit(0);
+}
+```
+
+## pingpong
+
+Write a program that uses UNIX system calls to `ping-pong` a byte between two processes over a pair of pipes, one for each direction. The parent should send a byte to the child; the child should print `<pid>: received ping`, where `<pid>` is its process ID, write the byte on the pipe to the parent, and exit; the parent should read the byte from the child, print `<pid>: received pong`, and exit. Your solution should be in the file `user/pingpong.c`.
+
+* Use pipe to create a pipe. 
+* Use fork to create a child.
+* Use read to read from the pipe, and write to write to the pipe.
+* Use getpid to find the process ID of the calling process.
+* User programs on xv6 have a limited set of library functions available to them. You can see the list in `user/user.h`; the source (other than for system calls) is in `user/ulib.c`, `user/printf.c`, and `user/umalloc.c`.
+
+A file descriptor is small integer representing a kernel-managed object that a process may read from or write to. The `read` and `write` system call read bytes from and write bytes to open files named by file descriptors. `close` releases a file descriptor, making it free for reuse by a future `open`, `pipe` or `dup` system call. 
+
+`Fork` copies the parent’s file descriptor table along with its memory, so that the child starts with exactly the same open files as the parent. 
+
+```c
+int main(int argc, char* argv[]){
+    int parent_fd[2], child_fd[2]; // for parent_fd and child descriptors
+    char* buffer[64];
+    pipe(parent_fd);
+    pipe(child_fd);
+    if (fork() == 0){
+        // child
+        read(parent_fd[0], buffer, sizeof(buffer)); // 1
+        printf("%d: received ping\n", getpid()); // 2
+        write(child_fd[1], "ping", sizeof("ping")); // 3
+    }else{
+        // parent
+        write(parent_fd[1], "pong", sizeof("pong")); // 4
+        read(child_fd[0], buffer, sizeof(buffer)); // 5
+        printf("%d: received pong\n", getpid()); // 6
+    }
+    // order of execution: 
+    // 4 -> 1 -> 2 -> 3 -> 5 -> 6 
+    exit(0);
+}
+```
+
+## primes
+
+Write a concurrent version of prime sieve using pipes. This idea is due to Doug McIlroy, inventor of Unix pipes. The picture halfway down this page and the surrounding text explain how to do it. Your solution should be in the file `user/primes.c`.
+
+Your goal is to use `pipe` and `fork` to set up the pipeline. The first process feeds the numbers 2 through 35 into the pipeline. For each prime number, you will arrange to create one process that reads from its left neighbor over a pipe and writes to its right neighbor over another pipe. Since xv6 has limited number of file descriptors and processes, the first process can stop at 35.
+
+* Close file descriptors that a process doesn't need, because otherwise your program will run xv6 out of resources before the first process reaches 35.
+* Once the first process reaches 35, it should wait until the entire pipeline terminates, including all children, grandchildren, &c. Thus the main primes process should only exit after all the output has been printed, and after all the other primes processes have exited.
+* Hint: read returns zero when the write-side of a pipe is closed.
+* It's simplest to directly write 32-bit (4-byte) `int`s to the pipes, rather than using formatted ASCII I/O.
+* You should create the processes in the pipeline only as they are needed.
+
+Look here for a description of the sieve [https://swtch.com/~rsc/thread/]
+
+```c
+void redirect(int k, int pd[]){
+    close(k);
+    dup(pd[k]); // return a new file descriptor the same as pd[k];
+    close(pd[0]);
+    close(pd[1]);
+}
+
+void cull(int p){
+    int n; 
+    while(1) {
+        int c = read(0, &n, sizeof(n));
+        if (c <= 0)
+            break;
+        if (n%p != 0)
+            write(1, &n, sizeof(n));
+    }
+}
+
+void sink(){
+    int fd[2];
+    int p; 
+    if(read(0, &p, sizeof(p))) {
+        printf("prime %d\n", p);
+        pipe(fd);
+        if (fork() == 0){
+            //child
+            redirect(1, fd);
+            cull(p);
+        }else{
+            //parent
+            redirect(0, fd);
+            sink();
+        }
+    }
+}
+
+int main(int argc, char const *argv[])
+{
+    int child_fd[2];
+    pipe(child_fd);
+    if (fork() == 0){
+        // child process
+        redirect(1, child_fd); // write to child_fd 
+        for (int i = 2; i <= 35; i++){
+            write(1, &i, sizeof(i));
+        }
+    }else{
+        // parent process 
+        redirect(0, child_fd); // read from child_fd
+        sink();
+    }
+    exit(0);
+}
+```
+
+
+## find
+
+Write a simple version of the UNIX find program: find all the files in a directory tree with a specific name. Your solution should be in the file `user/find.c`.
+
+* Look at user/ls.c to see how to read directories.
+* Use recursion to allow find to descend into sub-directories.
+* Don't recurse into "." and "..".
+* Changes to the file system persist across runs of qemu; to get a clean file system run make clean and then make qemu.
+* You'll need to use C strings. Have a look at K&R (the C book), for example Section 5.5.
+* Note that == does not compare strings like in Python. Use strcmp() instead.
+
+Optional: support regular expressions in name matching. grep.c has some primitive support for regular expressions.
+
+```c
+
+// ------------- find implementation ---------- 
+
+void find(char* path, char* expr){
+  // the same as ls.c 
+  char buf[512], *p;
+  int fd;
+  struct dirent de;
+  struct stat st;
+
+  if((fd = open(path, 0)) < 0){
+    fprintf(2, "ls: cannot open %s\n", path);
+    return;
+  }
+
+  if(fstat(fd, &st) < 0){
+    fprintf(2, "ls: cannot stat %s\n", path);
+    close(fd);
+    return;
+  }
+  // finished from ls.c
+  switch(st.type){
+    case T_FILE:
+    if (match(expr, fmtname(path)))
+      printf("%s\n", path);
+    // printf("%s %d %d %l\n", fmtname(path), st.type, st.ino, st.size);
+    break;
+
+    case T_DIR:
+    if(strlen(path) + 1 + DIRSIZ + 1 > sizeof(buf)){
+      printf("ls: path too long\n");
+      break;
+    }
+    strcpy(buf, path);
+    p = buf+strlen(buf);
+    *p++ = '/';
+    while(read(fd, &de, sizeof(de)) == sizeof(de)){
+      if(de.inum == 0)
+        continue;
+      memmove(p, de.name, DIRSIZ);
+      p[DIRSIZ] = 0;
+      if(stat(buf, &st) < 0){
+        printf("ls: cannot stat %s\n", buf);
+        continue;
+      }
+      if (!strcmp(de.name, ".") || !strcmp(de.name, "..")){
+        continue;
+      }
+      find(buf, expr);
+      // printf("%s %d %d %d\n", fmtname(buf), st.type, st.ino, st.size);
+    }
+    break;
+  }
+  close(fd);
+}
+
+int main(int argc, char* argv[]){
+  if (argc != 3){
+    fprintf(2, "usage: find <path> <expression>\n");
+  }
+  find(argv[1], argv[2]);
+  exit(0);
+}
+```
+
+## xargs
+
+
+
+
+
+
+
+

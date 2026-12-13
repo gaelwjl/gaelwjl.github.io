@@ -1,0 +1,186 @@
+\documentclass{article}
+\usepackage[utf8]{inputenc}
+\usepackage{fancybox}
+\usepackage{enumerate,hyperref}
+\usepackage{amsmath, amssymb, amsfonts, amsthm}
+\usepackage{latexsym}
+\usepackage[a4paper, total={6in, 8in}]{geometry}
+\hypersetup{colorlinks = true, linkcolor = red, citecolor=red, urlcolor = blue}
+% \usepackage{todonotes} %to help annotate the working paper
+% \newcommand{\weni}[1]{\todo[inline,color=green!10, author=Wenj]{#1}}
+
+\usepackage{fancyhdr}
+\usepackage[ruled,vlined]{algorithm2e}
+\SetKwInput{KwRequire}{Require}
+
+\usepackage{mathtools} % need for `show only references'
+\mathtoolsset{showonlyrefs=true} % only equations which are labeled AND referenced will be numbered.
+
+\newtheorem{thm}{Theorem}
+\newtheorem{prop}{Proposition} 
+\newtheorem{property}{Properties}
+\newtheorem{lemma}{Lemma} 
+\newtheorem{cor}[thm]{Corollary}
+\newtheorem{mydef}{Definition} 
+\newtheorem*{remark}{Remark}
+\newtheorem{exmp}{Example}[section]
+\numberwithin{equation}{section}
+\numberwithin{thm}{section}
+\numberwithin{lemma}{section}
+\numberwithin{prop}{section}
+\numberwithin{mydef}{section}
+
+
+
+\newcommand \Prob{\mathbb{P}}
+\newcommand \Pro[1]{\Prob\left(#1\right)}
+\newcommand \Proe[1]{\Prob_{\varepsilon}\left(#1\right)}
+\newcommand \Esp[1]{\E\left[#1\right]}
+\newcommand \Espe[1]{\E_{\varepsilon}\left[#1\right]}
+\newcommand \dd{{\rm d}}
+\newcommand \mylog[1]{\log\left(#1\right)}
+\pagestyle{fancyplain}
+\rfoot[\today \ at \timenow\\ \texttt{\jobname.tex}]{\today \ at \timenow\\ \texttt{\jobname.tex}}
+\renewcommand{\baselinestretch}{1.1}
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% command \timenow gives the current hour
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\makeatletter
+\def\timenow{\@tempcnta\time
+\@tempcntb\@tempcnta
+\divide\@tempcntb60
+\ifnum10>\@tempcntb0\fi\number\@tempcntb
+:\multiply\@tempcntb60
+\advance\@tempcnta-\@tempcntb
+\ifnum10>\@tempcnta0\fi\number\@tempcnta}
+\makeatother
+
+\setlength{\parindent}{0pt}
+
+
+\title{Notes on Wasserstein GAN}
+
+\author{Wenjun LIU}
+% \date{March }
+
+\date{\today \ at \timenow, \texttt{Wasserstein Gan}, \texttt{\jobname.tex}}
+
+\begin{document}
+
+\maketitle
+
+\section{Introduction}
+
+The main problem to solve is:  
+\begin{equation}
+\max_{\theta \in \mathbb{R}^{d}} \frac{1}{m} \sum_{i=1}^{m} \log P_{\theta}(x^{(i)})
+\end{equation}
+
+where $P_{\theta}$ is a parametric family of densities and ${(x^{(i)})} _ {i=1}^{m}$ a sample of examples. If the real distribution is $ \Prob_{r} $ has a density $P_r$ and $\mathbb{P} _ {\theta}$ is the distribution of the density $P_ {\theta}$, this is equivalent to minimize the kull-back divergence $KL(\mathbb{P}_r || \mathbb{P}_{\theta})$. 
+
+We usually don't estimate the density of $\mathbb{P} _ r$ which may not exist, or in a high dimension thus difficult to generate samples. we define a random variable $Z$ with a fixed distribution $p(z)$ and pass it through a parametric function $g_{\theta}$ (a neural network) that directly generates samples following a certain distribution $\mathbb{P} _ {\theta}$. This approach represents distribution confined to a low dimensional manifold, and generates directly samples rather than knowing the numerical value of the density (image superresolution or semantic segmentation). 
+
+It's crucial to measure how close the model distribution and the real distribution are: $\rho(\mathbb{P} _ {\theta}, \mathbb{P} _ {r})$.
+
+\section{Various Distances}
+
+Let $\mathcal{X}$ be a compact metric set such as $([0, 1]^d)$, $\Sigma$ the set of all Borel subsets of $\mathcal{X}$, $\operatorname{Prob}(\mathcal{X})$ the space of probability measures defined on $\mathcal{X}$. For $\mathbb{P}_{r} , \mathbb{P} _{g} \in \operatorname{Prob} ( \mathcal{X})$: 
+\begin{itemize}
+\item Total Variation (TV): 
+	\begin{equation}
+	\delta\left(\mathbb{P}_{r}, \mathbb{P}_{g}\right)=\sup _{A \in \Sigma}\left|\mathbb{P}_{r}(A)-\mathbb{P}_{g}(A)\right|
+	\end{equation}
+
+\item Kullback-Leibler (KL) divergence: 
+\begin{equation}
+K L\left(\mathbb{P}_{r} \| \mathbb{P}_{g}\right)=\int \log \left(\frac{P_{r}(x)}{P_{g}(x)}\right) P_{r}(x) d \mu(x)
+\end{equation}
+KL divergence is independent of the choice $\mu$. Under the condition of absolute continuity of $\Prob_r$ w.r.t. $\Prob_g$, by defining the Radon-Nikodym derivative: $\frac{\dd \Prob_r }{\dd \Prob_g }$, the KL divergence can be re-written as $\int \mylog{\frac{\dd \Prob_r}{\dd\Prob_g}} \dd\Prob_r(x)$
+
+\item The Jensen-Shannon (JS) divergence
+\begin{equation}
+J S\left(\mathbb{P}_{r}, \mathbb{P}_{g}\right)=K L\left(\mathbb{P}_{r} \| \mathbb{P}_{m}\right)+K L\left(\mathbb{P}_{g} \| \mathbb{P}_{m}\right)
+\end{equation}
+where $\Prob_m = (\Prob_r + \Prob_g) / 2$. It's easy to see that JS divergence is symmetrical.  
+
+\item Earth-Mover (EM) distance or Wasserstein-1
+\begin{equation}
+W\left(\mathbb{P}_{r}, \mathbb{P}_{g}\right)=\inf _{\gamma \in \Pi\left(\mathbb{P}_{r}, \mathbb{P}_{g}\right)} \mathbb{E}_{(x, y) \sim \gamma}[\|x-y\|]
+\end{equation}
+where $\Pi\left(\mathbb{P}_{r}, \mathbb{P}_{g}\right)$ denotes the set of all joint distributions $\gamma(x, y)$ whose marginals are $\Prob_r$ and $\Prob_g$. Intuitively, $\gamma$ is the plan of transport, the EM distance then is the “cost” of the optimal transport plan.
+
+\end{itemize}
+
+\begin{exmp} (Learning parallel lines). Let $Z \sim U[0, 1]$ the uniform distribution on the unit interval. Let $\Prob_0$ be the distribution of $(0, Z) \in \mathbb{R}^2$ (0 on the x-axis and the random variable $Z$ on the y-axis), uniform on a straight vertical line passing through the origin. Now let $g_{\theta}(z) = (\theta,z)$ with $\theta$ a single real parameter. It is easy to see that in this case (disjoint supports of features distributions)
+
+\begin{itemize}
+\item $W\left(\mathbb{P}_{0}, \mathbb{P}_{\theta}\right)=|\theta|$
+\item $J S\left(\mathbb{P}_{0}, \mathbb{P}_{\theta}\right)=\left\{\begin{array}{ll}\log 2 & \text { if } \theta \neq 0 \\ 0 & \text { if } \theta=0\end{array}\right.$
+\item $K L\left(\mathbb{P}_{\theta} \| \mathbb{P}_{0}\right)=K L\left(\mathbb{P}_{0} \| \mathbb{P}_{\theta}\right)=\left\{\begin{array}{ll}+\infty & \text { if } \theta \neq 0 \\ 0 & \text { if } \theta=0\end{array}\right.$
+\item and $\delta\left(\mathbb{P}_{0}, \mathbb{P}_{\theta}\right)=\left\{\begin{array}{ll}1 & \text { if } \theta \neq 0 \\ 0 & \text { if } \theta=0\end{array}\right.$
+\end{itemize}
+\end{exmp}
+
+In this example, the sequence $\Prob_{\theta_t}$ converges to $\Prob_0$ under the EM distance, but the convergence doesn't hold in the other distances. Generally, the same conclusion holds when the intersection of supports is a set of zero-measure. 
+
+The following theorem describes the relative strength of the topologies induced by these distances and divergences, with KL the strongest, followed by JS and TV, and EM the weakest.
+
+\begin{thm} Let $\Prob$ be a distribution on a compact space $\mathcal{X}$ and $(\Prob_n)_{n\in\mathbb{N}}$ be a sequence of distributions on X . Then, considering all limits as $n \rightarrow \infty$,
+
+1. The following statements are equivalent
+\begin{itemize}
+\item $\delta(\Prob_n, \Prob) \rightarrow 0$ with $\delta$ the total variation distance.
+\item $JS(\Prob_n, \Prob) \rightarrow 0$ with JS the Jensen-Shannon divergence.
+\end{itemize}
+
+2. The following statements are equivalent
+\begin{itemize}
+\item $W(\Prob_n, \Prob)\rightarrow 0$. 
+\item $\mathbb{P}_{n} \stackrel{\mathcal{D}}{\rightarrow} \mathbb{P}$ where $\stackrel{\mathcal{D}}{\rightarrow}$ represents convergence in distribution for random variables.
+\end{itemize}
+
+3. $K L\left(\mathbb{P}_{n} \| \mathbb{P}\right) \rightarrow 0 \text { or } K L\left(\mathbb{P} \| \mathbb{P}_{n}\right) \rightarrow 0$ imply the statements in 1.
+
+4. The statements in 1 imply the statements in 2.
+\end{thm}
+
+\section{Wasserstein GAN}
+To compute the infimum of EM distance, apply the Kantorovich-Rubinstein duality:
+\begin{equation}
+W\left(\mathbb{P}_{r}, \mathbb{P}_{\theta}\right)=\sup _{\|f\|_{L} \leq 1} \mathbb{E}_{x \sim \mathbb{P}_{r}}[f(x)]-\mathbb{E}_{x \sim \mathbb{P}_{\theta}}[f(x)]
+\end{equation}
+This implies that we only need to solve
+\begin{equation}
+\max _{w \in \mathcal{W}} \mathbb{E}_{x \sim \mathbb{P}_{r}}\left[f_{w}(x)\right]-\mathbb{E}_{z \sim p(z)}\left[f_{w}\left(g_{\theta}(z)\right]\right.
+\end{equation}
+with $\left\{f_{w}\right\}_{w \in \mathcal{W}}$ all $K-$Lipschitz for some $K$. The intuition is to estimate $\mathbb{E}_{z \sim p(z)}\left[\nabla_{\theta} f_{w}\left(g_{\theta}(z)\right)\right]$ and the solution to the maximization problem $f$ verifies $\nabla_{\theta} W\left(\mathbb{P}_{r}, \mathbb{P}_{\theta}\right)=-\mathbb{E}_{z \sim p(z)}\left[\nabla_{\theta} f\left(g_{\theta}(z)\right)\right]$. 
+
+To roughly approximate $f$, we train a network parameterized with weight $w$ in a compact space $\mathcal{W}$, and weight clipping is used. In this way, $f_w$ will be Lipschitz for some constance $K$ that only depends on $\mathcal{W}$. 
+
+\begin{algorithm}[H]
+\SetAlgoLined
+\KwRequire{$\alpha$, the learning rate. $c$, the clipping parameter. m, the batch size. ncritic, the number of iterations of the critic per generator iteration.}
+\KwRequire{$w_0$, initial critic parameters. $\theta_0$, initial generator’s parameters.}
+ \While{$\theta$ has not converged}{
+  \For{$t=0, \ldots, n_{\text {critic }}$}{
+  	Sample $\left\{x^{(i)}\right\}_{i=1}^{m} \sim \mathbb{P}_{r}$ a batch of the real data\;
+  	Sample $\left\{z^{(i)}\right\}_{i=1}^{m} \sim p(z)$ a batch of prior samples\;
+  	$g_{w} \leftarrow \nabla_{w}\left[\frac{1}{m} \sum_{i=1}^{m} f_{w}\left(x^{(i)}\right)-\frac{1}{m} \sum_{i=1}^{m} f_{w}\left(g_{\theta}\left(z^{(i)}\right)\right)\right]$\;
+  	$w \leftarrow w+\alpha \cdot \operatorname{RMSProp}\left(w, g_{w}\right)$\;
+  	$w \leftarrow \operatorname{clip}(w,-c, c)$
+  }
+  Sample $\left\{z^{(i)}\right\}_{i=1}^{m} \sim p(z)$ a batch of prior samples\; 
+  $g_{\theta} \leftarrow-\nabla_{\theta} \frac{1}{m} \sum_{i=1}^{m} f_{w}\left(g_{\theta}\left(z^{(i)}\right)\right)$\; 
+  $\theta \leftarrow \theta-\alpha \cdot \operatorname{RMSProp}\left(\theta, g_{\theta}\right)$\; 
+ }
+ \caption{WGAN, our proposed algorithm. All experiments in the work used the default values $\alpha = 0.00005, c = 0.01, m = 64, ncritic = 5.$}
+\end{algorithm}
+
+
+
+
+
+
+\end{document}

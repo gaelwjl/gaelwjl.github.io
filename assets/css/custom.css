@@ -1,0 +1,18 @@
+/* Site overrides. Loaded after beautifuljekyll.css, so plain rules win. */
+
+/* The theme sizes page titles at 3.125rem, jumping to 5rem above 1200px,
+   which dwarfs everything else on the page. Bring them nearer the scale of
+   the post titles in the feed below. */
+.intro-header .page-heading h1 {
+  font-size: 2.25rem;
+}
+
+.intro-header .page-heading .page-subheading {
+  font-size: 1.125rem;
+}
+
+@media (min-width: 1200px) {
+  .intro-header .page-heading h1 {
+    font-size: 2.75rem;
+  }
+}
