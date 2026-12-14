@@ -14,3 +14,7 @@ vendor
 *.log
 *.out
 *.synctex.gz
+
+# Python
+__pycache__/
+*.pyc

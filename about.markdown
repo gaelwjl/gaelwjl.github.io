@@ -30,4 +30,4 @@ Full list on [Google Scholar](https://scholar.google.com/citations?user=2iwct9IA
 
 ### About this blog
 
-The posts here are older notes from my student years, on operating systems and algorithms. Find me on [GitHub](https://github.com/gaelwjl), [LinkedIn](https://www.linkedin.com/in/ga%C3%ABl-wenjun-liu-b3255a136/), or by [email](mailto:wenjun.gael.liu@gmail.com).
+The posts here are notes on quantitative finance, operating systems and algorithms. Find me on [GitHub](https://github.com/gaelwjl), [LinkedIn](https://www.linkedin.com/in/ga%C3%ABl-wenjun-liu-b3255a136/), or by [email](mailto:wenjun.gael.liu@gmail.com).

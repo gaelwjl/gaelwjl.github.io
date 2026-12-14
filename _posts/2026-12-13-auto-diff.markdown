@@ -1,0 +1,248 @@
+---
+layout: post
+title:  "Fast Monte-Carlo Greeks with Adjoint Differentiation"
+date:   2026-12-13 10:00:00 +0100
+categories: [math, quantitative finance]
+tags: [math, quantitative finance, Greeks]
+comments: true
+---
+
+The objective of this project is to use algorithmic differentiation to compute
+derivatives efficiently in a Monte-Carlo simulation. We shall see that this method improves the simulation speed significantly compared with the finite-difference method: on a 100-asset basket option, the adjoint method returns all 200 deltas and vegas **219 times faster** than finite differences, for less than twice the cost of the price alone.
+
+## Introduction
+
+To price and hedge complex financial derivative securities, the Monte-Carlo method is usually employed. The problem
+arises when Monte-Carlo is used for the computation of Greeks (price sensitivities). The traditional method
+is the finite-difference approximation, which is very time-consuming.
+
+The pathwise derivative method avoids bumping: it differentiates each simulated path directly. Its catch is that it needs the derivative of the payoff with respect to every simulated observation, which for a realistic product is tedious and error-prone to derive by hand.
+
+Algorithmic differentiation (AD) removes that manual step: it turns the code that computes the payoff into code that computes its derivatives. It comes in two modes, tangent and adjoint, and which one is faster depends on how many inputs and outputs we have. This post follows the setup of Capriotti (2011), listed in the references, and measures the difference on a concrete example.
+
+## The pathwise derivative method
+The option pricing problem can be formulated as follows:
+
+$$
+V=\mathbb{E}_{\mathbb{Q}}\left[P_{\theta}\left(X\left(T_{1}\right), \ldots, X\left(T_{M}\right)\right)\right]
+$$
+
+where $$X$$ is a vector of dimension $$N$$ representing a set of underlying market factors. $$\theta$$ is a set of factors of which we want to compute sensitivity. By the law of large numbers, we can estimate $$V$$ by
+
+$$
+V \simeq \frac{1}{N_{\mathrm{MC}}} \sum_{i_{\mathrm{MC}}=1}^{N_{\mathrm{MC}}} P_{\theta}\left(X\left[i_{\mathrm{MC}}\right]\right)
+$$
+
+Defining $$\bar{\theta}_k := D V / D {\theta}_k$$, we have
+
+$$
+\begin{aligned}
+\bar{\theta}_{k} &=\mathbb{E}_{\mathbb{Q}}\left[\frac{D P_{\theta}(X)}{D \theta_{k}}\right] \\
+&= \mathbb{E}_{\mathbb{Q}}\left[\sum_{j} \frac{\partial P_{\theta}(X)}{\partial X_{j}} \frac{\partial X_{j}}{\partial \theta_{k}}+\frac{\partial P_{\theta}(X)}{\partial \theta_{k}} \right]
+\end{aligned}
+$$
+
+In particular, if $$X = (X(T_1), \ldots, X(T_M))$$, we have
+
+$$
+\bar{\theta}_{k} = \mathbb{E}_{\mathbb{Q}}\left[ \sum_{l=1}^{M} \sum_{j=1}^{N} \frac{\partial P\left(X\left(T_{1}\right), \ldots, X\left(T_{M}\right)\right)}{\partial X_{j}\left(T_{l}\right)} \frac{\partial X_{j}\left(T_{l}\right)}{\partial \theta_{k}}+\frac{\partial P_{\theta}(X)}{\partial \theta_{k}} \right]
+$$
+
+For the k-th sensitivity, we call tangent vector the derivatives of the observations $$X_j(T_1), \ldots, X_j(T_M)$$ of the j-th component of $$X$$:
+
+$$
+\Delta_{j k}\left(T_{l}\right)=\frac{\partial X_{j}\left(T_{l}\right)}{\partial \theta_{k}}
+$$
+
+The hard part is the payoff gradient $$\partial P / \partial X_j(T_l)$$. A structured product can depend on hundreds of observations ($$N \times M$$ of them here), and working out each derivative by hand does not scale. The next section shows how AD produces this gradient for us.
+
+The pathwise method needs the payoff to be (almost everywhere) differentiable and continuous in $$\theta$$. A call payoff with its kink at the strike is fine; a digital or a barrier is not, and needs smoothing or the likelihood-ratio method instead.
+
+## Algorithmic Differentiation
+
+Consider a function:
+
+$$
+F(x_1, \ldots, x_n) = (y_1, \ldots, y_m)^T
+$$
+
+implemented as a computer program: a long sequence of elementary operations ($$+$$, $$\times$$, $$\exp$$, $$\max$$, ...), each of which we know how to differentiate. AD applies the chain rule to that sequence, operation by operation. The result is exact up to floating point, with no bump size to tune. There are two ways to traverse the chain rule.
+
+**Tangent (forward) mode.** Pick an input direction $$\dot{x} \in \mathbb{R}^n$$ and carry, next to every intermediate variable $$u$$, its derivative $$\dot{u}$$ along that direction. At the end we get
+
+$$
+\dot{y} = J \, \dot{x}, \qquad J = \frac{\partial y}{\partial x} \in \mathbb{R}^{m \times n}
+$$
+
+for the cost of a small constant times one evaluation of $$F$$. One sweep gives one column of the Jacobian, so all $$n$$ sensitivities need $$n$$ sweeps, the same scaling as finite differences.
+
+**Adjoint (reverse) mode.** Pick an output weight $$\bar{y} \in \mathbb{R}^m$$, run the program forwards while recording the intermediate values, then run it backwards and propagate, for every variable $$u$$, its adjoint $$\bar{u} = \partial (\bar{y}^T y) / \partial u$$. At the end we get
+
+$$
+\bar{x} = J^T \, \bar{y}
+$$
+
+One backward sweep gives one *row* of the Jacobian. A price is a single output ($$m = 1$$), so a single backward sweep with $$\bar{y} = 1$$ returns the whole gradient $$\partial V / \partial \theta$$, however many parameters there are. Its cost is bounded by a small constant times the cost of $$F$$ (Griewank and Walther give about 4), independently of $$n$$. The price to pay is memory: the backward sweep needs the intermediate values of the forward sweep.
+
+For Greeks we typically have one price and many parameters, so the adjoint mode is the natural fit. The rest of this post checks that claim on a concrete product.
+
+## Example: an Asian basket call
+
+Take $$N$$ correlated assets under Black–Scholes, observed at $$M$$ monthly dates $$T_l = l \, \Delta t$$, $$\Delta t = T/M$$. With exact log-normal steps,
+
+$$
+\begin{aligned}
+X_j(T_l) &= X_j(T_{l-1}) \, g_{l,j}, \qquad X_j(T_0) = S_{0,j} \\
+g_{l,j} &= \exp\!\left( \left(r - \tfrac{1}{2}\sigma_j^2\right)\Delta t + \sigma_j \sqrt{\Delta t}\, Z_{l,j} \right)
+\end{aligned}
+$$
+
+where $$Z_l = L \varepsilon_l$$, $$\varepsilon_l \sim \mathcal{N}(0, I)$$ and $$L L^T$$ is the correlation matrix (all pairwise correlations 0.3). The payoff is a call on the average of all $$NM$$ observations:
+
+$$
+P = e^{-rT} \left(A - K\right)^+, \qquad A = \frac{1}{NM} \sum_{l=1}^{M} \sum_{j=1}^{N} X_j(T_l)
+$$
+
+We want the $$2N$$ sensitivities $$\theta = (S_{0,1}, \ldots, S_{0,N}, \sigma_1, \ldots, \sigma_N)$$: all deltas and all vegas. Below, $$T = 1$$, $$M = 12$$, $$r = 2\%$$, $$K = 100$$, spots drawn in $$[80, 120]$$ and volatilities in $$[15\%, 35\%]$$. All the code is in NumPy, vectorised over paths, and the full script is [here](/assets/code/fast_greeks.py).
+
+The pricer itself takes a few lines:
+
+```python
+def price(s0, sigma, z, r=0.02, T=1.0, K=100.0):
+    n_paths, M, N = z.shape
+    dt = T / M
+    g = np.exp((r - 0.5 * sigma**2) * dt + sigma * np.sqrt(dt) * z)  # (n_paths, M, N)
+    x = s0 * np.cumprod(g, axis=1)                                     # X_j(T_l)
+    return np.exp(-r * T) * np.maximum(x.mean(axis=(1, 2)) - K, 0.0).mean()
+```
+
+### Finite differences
+
+The baseline bumps each parameter up and down and reprices, reusing the same random numbers $$z$$ (common random numbers; without them the noise would swamp the difference). That is $$2 \times 2N = 4N$$ extra pricings:
+
+```python
+for j in range(N):
+    h = rel_bump * s0[j]
+    up, dn = s0.copy(), s0.copy()
+    up[j] += h; dn[j] -= h
+    delta[j] = (price(up, sigma, z) - price(dn, sigma, z)) / (2 * h)
+    # ... same for sigma[j]
+```
+
+### Tangent mode
+
+Differentiate each line of the pricer along a direction $$(\dot{S}_0, \dot{\sigma})$$. The product $$X_l = X_{l-1} g_l$$ gives the product rule, and differentiating $$g_l$$ gives
+
+$$
+\begin{aligned}
+\dot{X}_{l} &= \dot{X}_{l-1}\, g_l + X_{l-1}\, \dot{g}_l \\
+\dot{g}_{l,j} &= g_{l,j} \left(-\sigma_j \Delta t + \sqrt{\Delta t}\, Z_{l,j}\right) \dot{\sigma}_j \\
+\dot{P} &= e^{-rT}\, \mathbf{1}_{A > K}\, \dot{A}
+\end{aligned}
+$$
+
+```python
+def _tangent_sweep(s0, sigma, z, ds0, dsigma, r=0.02, T=1.0, K=100.0):
+    n_paths, M, N = z.shape
+    dt, sqdt = T / M, np.sqrt(T / M)
+    x, dx = np.broadcast_to(s0, (n_paths, N)), np.broadcast_to(ds0, (n_paths, N))
+    a, da = np.zeros(n_paths), np.zeros(n_paths)
+    for l in range(M):
+        g = np.exp((r - 0.5 * sigma**2) * dt + sigma * sqdt * z[:, l])
+        dg = g * (-sigma * dt + sqdt * z[:, l]) * dsigma
+        x, dx = x * g, dx * g + x * dg
+        a, da = a + x.sum(axis=1), da + dx.sum(axis=1)
+    a, da = a / (M * N), da / (M * N)
+    return np.exp(-r * T) * ((a > K) * da).mean()
+```
+
+Calling it with each unit vector, $$2N$$ times, gives every Greek. It is exact, but its cost still grows linearly with the number of parameters. (A human could notice that the delta of asset $$j$$ only touches column $$j$$ and skip the rest; a generic AD tool does not know that.)
+
+### Adjoint mode
+
+Now run the same program backwards. Start from $$\bar{P} = 1$$, so $$\bar{A} = e^{-rT} \mathbf{1}_{A > K}$$. Each observation feeds the average, so $$\bar{X}_l$$ receives $$\bar{A}/(NM)$$. Going backwards through $$X_l = X_{l-1} g_l$$ sends the adjoint to both factors:
+
+$$
+\begin{aligned}
+\bar{X}_{l-1} &\mathrel{+}= \bar{X}_l \, g_l \\
+\bar{g}_l &= \bar{X}_l \, X_{l-1} \\
+\bar{\sigma}_j &\mathrel{+}= \bar{g}_{l,j}\, g_{l,j} \left(-\sigma_j \Delta t + \sqrt{\Delta t}\, Z_{l,j}\right)
+\end{aligned}
+$$
+
+When the loop reaches $$l = 0$$, $$\bar{X}_0$$, summed over paths, is exactly the vector of deltas $$\bar{S}_0$$, and $$\bar{\sigma}$$ holds every vega:
+
+```python
+def greeks_adjoint(s0, sigma, z, r=0.02, T=1.0, K=100.0):
+    n_paths, M, N = z.shape
+    dt, sqdt = T / M, np.sqrt(T / M)
+    # forward sweep, keeping the intermediates
+    g = np.exp((r - 0.5 * sigma**2) * dt + sigma * sqdt * z)
+    x = s0 * np.cumprod(g, axis=1)
+    a = x.mean(axis=(1, 2))
+    # backward sweep
+    a_bar = np.exp(-r * T) * (a > K) / n_paths       # 1/n_paths is the Monte-Carlo average
+    x_bar = np.zeros((n_paths, N))
+    sigma_bar = np.zeros(N)
+    for l in reversed(range(M)):
+        x_bar += a_bar[:, None] / (M * N)       # X(T_l) feeds the average
+        x_prev = x[:, l - 1] if l > 0 else s0   # X(T_{l-1})
+        g_bar = x_bar * x_prev
+        sigma_bar += (g_bar * g[:, l] * (-sigma * dt + sqdt * z[:, l])).sum(axis=0)
+        x_bar = x_bar * g[:, l]                 # adjoint of X(T_{l-1})
+    return x_bar.sum(axis=0), sigma_bar         # deltas, vegas
+```
+
+The forward sweep is the pricer; the backward sweep has the same shape and cost. Everything the backward sweep reads ($$x$$, $$g$$, $$z$$) was stored on the way forward, which is the memory cost mentioned above.
+
+## Results
+
+**Accuracy.** With $$N = 5$$ assets and 100,000 paths, the price is 2.8459. The first delta and vega from each method, and the largest gap to the adjoint over all ten Greeks:
+
+| Method | Delta $$S_{0,1}$$ | Vega $$\sigma_1$$ | Max gap vs adjoint |
+|---|---|---|---|
+| Finite differences (relative bump $$10^{-4}$$) | 0.07527838 | 3.53749970 | 9.4e-5 |
+| Tangent | 0.07527994 | 3.53740559 | 8.0e-15 |
+| Adjoint | 0.07527994 | 3.53740559 | — |
+| `jax.grad` (independent check) | 0.07527994 | 3.53740559 | 9.3e-15 |
+
+Tangent and adjoint agree to machine precision, as they should: they compute the same derivative of the same program, in a different order. As a check that the hand-written adjoint has no bug, `jax.grad` applied to the plain pricer gives the same numbers. Finite differences agree to about five significant digits; the rest is the usual bias-versus-noise trade-off of picking a bump size.
+
+**Speed.** Time to get all $$2N$$ Greeks, with 20,000 paths and 12 dates, on an Apple M1 Pro laptop (NumPy, float64, one process; best of three runs, but a single run for finite differences and tangent above 10 assets):
+
+| Assets $$N$$ | Greeks | Price only | Finite differences | Tangent | Adjoint | FD / adjoint | Adjoint / price |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 2 | 0.0025 s | 0.010 s | 0.005 s | 0.004 s | 3× | 1.5× |
+| 5 | 10 | 0.016 s | 0.33 s | 0.23 s | 0.038 s | 9× | 2.3× |
+| 10 | 20 | 0.026 s | 1.0 s | 0.72 s | 0.052 s | 19× | 2.0× |
+| 25 | 50 | 0.060 s | 6.0 s | 3.9 s | 0.12 s | 52× | 1.9× |
+| 50 | 100 | 0.12 s | 23.9 s | 15.2 s | 0.22 s | 109× | 1.8× |
+| 100 | 200 | 0.24 s | 95.2 s | 57.3 s | 0.44 s | **219×** | 1.8× |
+
+The scaling is what the theory predicts:
+
+- **Finite differences** cost $$4N$$ pricings: at $$N = 100$$, $$400 \times 0.24$$ s $$\approx 95$$ s.
+- **Tangent mode** costs $$2N$$ sweeps, each a little more than a pricing. It beats finite differences and has no bias, but it still grows linearly with $$N$$.
+- **Adjoint mode** costs a constant **1.5 to 2.3 pricings**, whatever the number of Greeks. Its advantage over finite differences grows like $$2N$$: about 219× at 100 assets, and it would keep growing with more parameters (correlations, a full volatility surface, interest rate curve points).
+
+## In practice
+
+Writing adjoints by hand, as above, is the best way to understand them, but it does not scale to a real pricing library: every change to the pricer needs a matching change to its adjoint. In practice, an AD tool generates it, either by operator overloading (C++ libraries that record a "tape" of operations) or by source transformation. In Python, with the pricer written in `jax.numpy` (and `jax_enable_x64` turned on, to match the float64 numbers above), `jax.grad` does it in one line:
+
+```python
+deltas, vegas = jax.grad(price, argnums=(0, 1))(s0, sigma, z)
+```
+
+A few limits to keep in mind:
+
+- **Discontinuous payoffs.** Digitals and barriers break the pathwise method; their derivative is zero almost everywhere. Smooth the payoff, or combine AD with the likelihood-ratio method.
+- **Memory.** The adjoint stores the whole forward sweep. For long simulations, checkpointing (store some steps, recompute the others) trades compute for memory.
+- **Second order.** Gammas need the derivative of a derivative. Running tangent mode over the adjoint gives a column of the Hessian per sweep, but only for smooth payoffs: for this call the pathwise gammas come out as exactly zero, because the second derivative lives in the kink at the strike. Smooth the payoff, or use likelihood-ratio or mixed estimators for second order.
+- **When tangent wins.** With few inputs and many outputs, for example one parameter and the prices of a whole book, the tangent mode is the cheaper one.
+
+## References
+
+- L. Capriotti, *Fast Greeks by algorithmic differentiation*, Journal of Computational Finance 14(3), 3–35, 2011. This post follows its setup and notation.
+- M. Giles and P. Glasserman, *Smoking adjoints: fast Monte Carlo Greeks*, Risk, January 2006.
+- A. Griewank and A. Walther, *Evaluating Derivatives: Principles and Techniques of Algorithmic Differentiation*, 2nd edition, SIAM, 2008.
+- P. Glasserman, *Monte Carlo Methods in Financial Engineering*, Springer, 2004, chapter 7 (pathwise and likelihood-ratio estimators).
