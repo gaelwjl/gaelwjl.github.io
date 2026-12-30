@@ -63,7 +63,8 @@ Implement the UNIX program sleep for xv6; your sleep should pause for a user-spe
 ```c
 int main(int argc, char* argv[]){
     if (argc != 2) { // wrong arguments
-        fprintf(2, "Erro Message\n");
+        fprintf(2, "usage: sleep <ticks>\n");
+        exit(1);
     }
     int ticks = atoi(argv[1]);
     sleep(ticks);
@@ -88,17 +89,17 @@ A file descriptor is small integer representing a kernel-managed object that a p
 ```c
 int main(int argc, char* argv[]){
     int parent_fd[2], child_fd[2]; // for parent_fd and child descriptors
-    char* buffer[64];
+    char buffer[64];
     pipe(parent_fd);
     pipe(child_fd);
     if (fork() == 0){
         // child
         read(parent_fd[0], buffer, sizeof(buffer)); // 1
         printf("%d: received ping\n", getpid()); // 2
-        write(child_fd[1], "ping", sizeof("ping")); // 3
+        write(child_fd[1], "pong", sizeof("pong")); // 3
     }else{
         // parent
-        write(parent_fd[1], "pong", sizeof("pong")); // 4
+        write(parent_fd[1], "ping", sizeof("ping")); // 4
         read(child_fd[0], buffer, sizeof(buffer)); // 5
         printf("%d: received pong\n", getpid()); // 6
     }
@@ -174,6 +175,9 @@ int main(int argc, char const *argv[])
         redirect(0, child_fd); // read from child_fd
         sink();
     }
+    // wait for every child before exiting; wait returns -1 when there are none left
+    while (wait(0) > 0)
+        ;
     exit(0);
 }
 ```
@@ -252,6 +256,7 @@ void find(char* path, char* expr){
 int main(int argc, char* argv[]){
   if (argc != 3){
     fprintf(2, "usage: find <path> <expression>\n");
+    exit(1);
   }
   find(argv[1], argv[2]);
   exit(0);
@@ -260,10 +265,84 @@ int main(int argc, char* argv[]){
 
 ## xargs
 
+`xargs` turns its standard input into command-line arguments: it reads lines from stdin and runs a command once per line, with the words of that line appended to the command's own arguments. For example, this runs `echo bye hello too`:
 
+```
+$ echo hello too | xargs echo bye
+bye hello too
+```
 
+This version is simpler than the UNIX one, which packs as many arguments as it can into each call. Here one line means one call, like `xargs -L 1`.
 
+* `read` knows nothing about lines, so we read one character at a time until `\n`. A `read` that returns 0 means that the write side of the pipe is closed.
+* `exec` replaces the current process, so each command has to run in a child created by `fork`. The parent calls `wait` before it reads the next line, so the commands run one after the other.
+* `exec` needs an array of strings that ends with a null pointer. xv6 limits its size to `MAXARG`, defined in `kernel/param.h`.
 
+```c
+// read one line from stdin; return 0 when there is nothing left
+int readline(char* buf, int size){
+    int n = 0;
+    char c;
+    while (read(0, &c, 1) == 1){
+        if (c == '\n'){
+            buf[n] = 0;
+            return 1;
+        }
+        if (n == size - 1){
+            fprintf(2, "xargs: line too long\n");
+            exit(1);
+        }
+        buf[n++] = c;
+    }
+    buf[n] = 0;
+    return n > 0; // the last line may not end with '\n'
+}
 
+int main(int argc, char* argv[]){
+    char line[512];
+    char* args[MAXARG];
+    if (argc < 2 || argc > MAXARG){
+        fprintf(2, "usage: xargs <command> [arguments]\n");
+        exit(1);
+    }
+    // the command and its own arguments are the same for every line
+    for (int i = 1; i < argc; i++)
+        args[i - 1] = argv[i];
 
+    while (readline(line, sizeof(line))){
+        // split the line in place: args points to the start of each word
+        int n = argc - 1;
+        char* p = line;
+        while (*p){
+            while (*p == ' ')
+                *p++ = 0;
+            if (*p == 0)
+                break;
+            if (n == MAXARG - 1){ // keep the last slot for the null pointer
+                fprintf(2, "xargs: too many arguments\n");
+                exit(1);
+            }
+            args[n++] = p;
+            while (*p && *p != ' ')
+                p++;
+        }
+        args[n] = 0;
 
+        if (fork() == 0){
+            // child
+            exec(args[0], args);
+            fprintf(2, "xargs: exec %s failed\n", args[0]); // only reached on error
+            exit(1);
+        }
+        // parent
+        wait(0);
+    }
+    exit(0);
+}
+```
+
+Combined with `find` above, it can search inside every file whose name matches `b`:
+
+```
+$ find . b | xargs grep hello
+```
