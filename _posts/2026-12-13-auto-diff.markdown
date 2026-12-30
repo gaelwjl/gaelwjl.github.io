@@ -206,7 +206,7 @@ The forward sweep is the pricer; the backward sweep has the same shape and cost.
 | Adjoint | 0.07527994 | 3.53740559 | — |
 | `jax.grad` (independent check) | 0.07527994 | 3.53740559 | 9.3e-15 |
 
-Tangent and adjoint agree to machine precision, as they should: they compute the same derivative of the same program, in a different order. As a check that the hand-written adjoint has no bug, `jax.grad` applied to the plain pricer gives the same numbers. Finite differences agree to about five significant digits; the rest is the usual bias-versus-noise trade-off of picking a bump size.
+Tangent and adjoint agree to machine precision, as they should: they compute the same derivative of the same program, in a different order. As a check that the hand-written adjoint has no bug, `jax.grad` applied to the plain pricer gives the same numbers. Finite differences agree to between four and five significant digits; the rest is the usual bias-versus-noise trade-off of picking a bump size.
 
 **Speed.** Time to get all $$2N$$ Greeks, with 20,000 paths and 12 dates, on an Apple M1 Pro laptop (NumPy, float64, one process; best of three runs, but a single run for finite differences and tangent above 10 assets):
 

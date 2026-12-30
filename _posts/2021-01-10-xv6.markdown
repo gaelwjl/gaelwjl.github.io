@@ -2,6 +2,7 @@
 layout: post
 title:  "XV6 system calls and utilities"
 date:   2021-01-10 19:14:10 +0100
+last-updated: 2026-12-30
 categories: [cs]
 tags: [cs, operating system, xv6]
 comments: true
@@ -9,6 +10,8 @@ comments: true
 
 Notes from working through the xv6 labs: the system call interface, and the
 shell utilities (`sleep`, `pingpong`, `primes`, `find`, `xargs`) built on top of it.
+
+The exercises, whose statements are reproduced at the start of most sections, come from the [Xv6 and Unix utilities](https://pdos.csail.mit.edu/6.828/2020/labs/util.html) lab of MIT's operating systems course.
 
 ## Table of Contents
 
